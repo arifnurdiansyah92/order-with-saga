@@ -141,7 +141,7 @@ func TestCreateOrderAPI_InvalidJSON(t *testing.T) {
 	// For now, just test that we can parse the basic structure
 	var orderReq CreateOrderRequest
 	err := c.Bind(&orderReq)
-	
+
 	// Should fail due to invalid JSON structure
 	if err == nil {
 		t.Error("Expected error when binding invalid JSON")
@@ -169,7 +169,7 @@ func TestCreateOrderAPI_ValidJSON(t *testing.T) {
 	// Test JSON binding
 	var orderReq CreateOrderRequest
 	err := c.Bind(&orderReq)
-	
+
 	if err != nil {
 		t.Fatalf("Expected no error when binding valid JSON, got: %v", err)
 	}
@@ -231,7 +231,7 @@ func TestGetEnv(t *testing.T) {
 			}
 
 			result := getEnv(tt.key, tt.fallback)
-			
+
 			if result != tt.expected {
 				t.Errorf("Expected %s, got %s", tt.expected, result)
 			}
@@ -245,22 +245,22 @@ func TestGetEnv(t *testing.T) {
 func TestConfigInitialization(t *testing.T) {
 	// Test that config can be initialized with environment variables
 	originalVars := map[string]string{
-		"MYSQL_DSN_ORDER":                      os.Getenv("MYSQL_DSN_ORDER"),
-		"ORDER_SERVICE_LISTEN_ADDRESS":         os.Getenv("ORDER_SERVICE_LISTEN_ADDRESS"),
-		"ORDER_CREATED_EVENTS_STREAM":          os.Getenv("ORDER_CREATED_EVENTS_STREAM"),
-		"ORDER_NOTIFICATION_EVENTS_STREAM":     os.Getenv("ORDER_NOTIFICATION_EVENTS_STREAM"),
-		"ORDER_MGMT_COMMANDS_STREAM":           os.Getenv("ORDER_MGMT_COMMANDS_STREAM"),
-		"REDIS_ADDR":                          os.Getenv("REDIS_ADDR"),
+		"MYSQL_DSN_ORDER":                  os.Getenv("MYSQL_DSN_ORDER"),
+		"ORDER_SERVICE_LISTEN_ADDRESS":     os.Getenv("ORDER_SERVICE_LISTEN_ADDRESS"),
+		"ORDER_CREATED_EVENTS_STREAM":      os.Getenv("ORDER_CREATED_EVENTS_STREAM"),
+		"ORDER_NOTIFICATION_EVENTS_STREAM": os.Getenv("ORDER_NOTIFICATION_EVENTS_STREAM"),
+		"ORDER_MGMT_COMMANDS_STREAM":       os.Getenv("ORDER_MGMT_COMMANDS_STREAM"),
+		"REDIS_ADDR":                       os.Getenv("REDIS_ADDR"),
 	}
 
 	// Set test environment variables
 	testVars := map[string]string{
-		"MYSQL_DSN_ORDER":                      "test_mysql_dsn",
-		"ORDER_SERVICE_LISTEN_ADDRESS":         ":9999",
-		"ORDER_CREATED_EVENTS_STREAM":          "test_order_events",
-		"ORDER_NOTIFICATION_EVENTS_STREAM":     "test_notification_events",
-		"ORDER_MGMT_COMMANDS_STREAM":           "test_mgmt_commands",
-		"REDIS_ADDR":                          "test_redis:6379",
+		"MYSQL_DSN_ORDER":                  "test_mysql_dsn",
+		"ORDER_SERVICE_LISTEN_ADDRESS":     ":9999",
+		"ORDER_CREATED_EVENTS_STREAM":      "test_order_events",
+		"ORDER_NOTIFICATION_EVENTS_STREAM": "test_notification_events",
+		"ORDER_MGMT_COMMANDS_STREAM":       "test_mgmt_commands",
+		"REDIS_ADDR":                       "test_redis:6379",
 	}
 
 	for key, value := range testVars {
@@ -269,12 +269,12 @@ func TestConfigInitialization(t *testing.T) {
 
 	// Test config initialization
 	config := Config{
-		MySQLDSN:                     getEnv("MYSQL_DSN_ORDER", "default_mysql"),
-		ListenAddress:                getEnv("ORDER_SERVICE_LISTEN_ADDRESS", ":8080"),
-		OrderCreatedEventsStream:     getEnv("ORDER_CREATED_EVENTS_STREAM", "order_events_saga"),
+		MySQLDSN:                      getEnv("MYSQL_DSN_ORDER", "default_mysql"),
+		ListenAddress:                 getEnv("ORDER_SERVICE_LISTEN_ADDRESS", ":8080"),
+		OrderCreatedEventsStream:      getEnv("ORDER_CREATED_EVENTS_STREAM", "order_events_saga"),
 		OrderNotificationEventsStream: getEnv("ORDER_NOTIFICATION_EVENTS_STREAM", "order_notification_events_saga"),
-		OrderMgmtCommandsStream:      getEnv("ORDER_MGMT_COMMANDS_STREAM", "order_mgmt_commands_saga"),
-		RedisAddr:                    getEnv("REDIS_ADDR", "localhost:6379"),
+		OrderMgmtCommandsStream:       getEnv("ORDER_MGMT_COMMANDS_STREAM", "order_mgmt_commands_saga"),
+		RedisAddr:                     getEnv("REDIS_ADDR", "localhost:6379"),
 	}
 
 	// Verify configuration
@@ -348,14 +348,14 @@ func TestOrder_JSON(t *testing.T) {
 func TestUUIDGeneration(t *testing.T) {
 	// This test assumes you're using github.com/google/uuid for ID generation
 	// Test that we can generate valid UUIDs (basic sanity check)
-	
+
 	// Since the actual main.go generates UUIDs, we test the concept here
 	testID := "550e8400-e29b-41d4-a716-446655440000" // Valid UUID format
-	
+
 	if len(testID) != 36 {
 		t.Error("UUID should be 36 characters long")
 	}
-	
+
 	if !strings.Contains(testID, "-") {
 		t.Error("UUID should contain hyphens")
 	}
@@ -390,7 +390,7 @@ func TestHTTPStatusCodes(t *testing.T) {
 			// This is a conceptual test - in actual implementation,
 			// you'd test your actual HTTP handlers
 			var actualStatus int
-			
+
 			switch tt.scenario {
 			case "success":
 				actualStatus = http.StatusCreated
