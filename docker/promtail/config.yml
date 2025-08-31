@@ -1,0 +1,132 @@
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  # Docker container logs with improved parsing
+  - job_name: docker
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: docker
+          __path__: /var/lib/docker/containers/*/*-json.log
+    pipeline_stages:
+      # Parse Docker JSON log format
+      - json:
+          expressions:
+            output: log
+            stream: stream
+            time: time
+            attrs: attrs
+      
+      # Extract container info from attrs
+      - json:
+          source: attrs
+          expressions:
+            tag: tag
+      
+      # Extract container name from tag
+      - regex:
+          source: tag
+          expression: '^(?P<container_name>[^/]+)'
+      
+      # Parse timestamp
+      - timestamp:
+          source: time
+          format: RFC3339Nano
+      
+      # Add labels
+      - labels:
+          stream:
+          container_name:
+      
+      # Output the log content
+      - output:
+          source: output
+
+  # Alternative Docker logs scraper for containers that might not match above pattern  
+  - job_name: docker_alt
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: docker_alt
+          __path__: /var/lib/docker/containers/*/*.log
+    pipeline_stages:
+      # Simple JSON parsing
+      - json:
+          expressions:
+            output: log
+            stream: stream
+            time: time
+      
+      # Use filename to extract container ID
+      - regex:
+          source: filename
+          expression: '/var/lib/docker/containers/(?P<container_id>[a-f0-9]{64})/.*'
+      
+      # Parse timestamp
+      - timestamp:
+          source: time
+          format: RFC3339Nano
+          fallback_formats:
+            - RFC3339
+            - "2006-01-02T15:04:05.999999999Z"
+      
+      # Add labels
+      - labels:
+          stream:
+          container_id:
+      
+      # Output the log content
+      - output:
+          source: output
+
+  # Direct container log files (Kong specific)
+  - job_name: kong_logs
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: kong_direct
+          service: kong
+          __path__: /var/lib/docker/containers/*/c*-json.log
+    pipeline_stages:
+      - json:
+          expressions:
+            output: log
+            stream: stream
+            time: time
+      - timestamp:
+          source: time
+          format: RFC3339Nano
+      - labels:
+          stream:
+          service:
+      - output:
+          source: output
+
+  # Local Go services logs (make dev)
+  - job_name: local_services
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: local_services
+          __path__: /logs/*.log
+    pipeline_stages:
+      # Extract service name from filename
+      - regex:
+          source: filename
+          expression: '/logs/(?P<service_name>[^.]+)\.log'
+      
+      # Add service labels
+      - labels:
+          service_name:

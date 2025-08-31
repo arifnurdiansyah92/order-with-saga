@@ -1,0 +1,302 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+env:
+  GO_VERSION: '1.23'
+
+jobs:
+  test:
+    name: Run Tests
+    runs-on: ubuntu-latest
+    
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: rootpassword
+          MYSQL_DATABASE: test_db
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=3
+      
+      redis:
+        image: redis:latest
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=3
+      
+      mongodb:
+        image: mongo:latest
+        ports:
+          - 27017:27017
+    
+    steps:
+    - name: Check out code
+      uses: actions/checkout@v4
+    
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: ${{ env.GO_VERSION }}
+    
+    - name: Cache Go modules
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/go-build
+          ~/go/pkg/mod
+        key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
+        restore-keys: |
+          ${{ runner.os }}-go-
+    
+    - name: Install dependencies
+      run: go mod download
+    
+    - name: Run linting
+      uses: golangci/golangci-lint-action@v4
+      with:
+        version: latest
+        args: --timeout=5m
+    
+    - name: Run tests
+      env:
+        MYSQL_HOST: localhost
+        MYSQL_PORT: 3306
+        MYSQL_USER: root
+        MYSQL_PASSWORD: rootpassword
+        REDIS_HOST: localhost
+        REDIS_PORT: 6379
+        MONGODB_HOST: localhost
+        MONGODB_PORT: 27017
+      run: |
+        go test -v -race -coverprofile=coverage.out ./...
+    
+    - name: Generate coverage report
+      run: go tool cover -html=coverage.out -o coverage.html
+    
+    - name: Upload coverage reports
+      uses: codecov/codecov-action@v3
+      with:
+        file: ./coverage.out
+        flags: unittests
+        name: codecov-umbrella
+        fail_ci_if_error: true
+
+  build:
+    name: Build Services
+    runs-on: ubuntu-latest
+    needs: test
+    
+    strategy:
+      matrix:
+        service: 
+          - order-service
+          - payment-service
+          - inventory-service
+          - order-saga-orchestrator-service
+          - elasticsearch-service
+    
+    steps:
+    - name: Check out code
+      uses: actions/checkout@v4
+    
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: ${{ env.GO_VERSION }}
+    
+    - name: Build service
+      run: |
+        mkdir -p bin
+        go build -ldflags="-s -w" -o bin/${{ matrix.service }} ./cmd/${{ matrix.service }}/
+    
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ matrix.service }}-binary
+        path: bin/${{ matrix.service }}
+
+  integration-test:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    needs: build
+    
+    steps:
+    - name: Check out code
+      uses: actions/checkout@v4
+    
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+    
+    - name: Start infrastructure
+      run: |
+        docker-compose up -d mysql_db mongodb redis elasticsearch
+        sleep 30
+    
+    - name: Download artifacts
+      uses: actions/download-artifact@v4
+      with:
+        path: bin/
+    
+    - name: Make binaries executable
+      run: chmod +x bin/*/*/*
+    
+    - name: Run integration tests
+      env:
+        MYSQL_HOST: localhost
+        MYSQL_PORT: 3307
+        REDIS_HOST: localhost
+        REDIS_PORT: 6380
+        MONGODB_HOST: localhost
+        MONGODB_PORT: 27018
+        ELASTICSEARCH_HOST: localhost
+        ELASTICSEARCH_PORT: 9201
+      run: |
+        # Start services in background
+        for service in order-service payment-service inventory-service elasticsearch-service order-saga-orchestrator-service; do
+          ./bin/$service-binary/$service &
+        done
+        
+        # Wait for services to start
+        sleep 10
+        
+        # Run integration tests
+        go test -tags=integration -v ./tests/integration/...
+    
+    - name: Stop services
+      if: always()
+      run: docker-compose down
+
+  docker-build:
+    name: Build Docker Images
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    
+    strategy:
+      matrix:
+        service: 
+          - order-service
+          - payment-service
+          - inventory-service
+          - order-saga-orchestrator-service
+          - elasticsearch-service
+    
+    steps:
+    - name: Check out code
+      uses: actions/checkout@v4
+    
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+    
+    - name: Log in to Docker Hub
+      if: github.event_name != 'pull_request'
+      uses: docker/login-action@v3
+      with:
+        username: ${{ secrets.DOCKER_USERNAME }}
+        password: ${{ secrets.DOCKER_PASSWORD }}
+    
+    - name: Extract metadata
+      id: meta
+      uses: docker/metadata-action@v5
+      with:
+        images: ${{ secrets.DOCKER_USERNAME }}/saga-${{ matrix.service }}
+        tags: |
+          type=ref,event=branch
+          type=ref,event=pr
+          type=sha,prefix=sha-
+          type=raw,value=latest,enable={{is_default_branch}}
+    
+    - name: Build and push
+      uses: docker/build-push-action@v5
+      with:
+        context: .
+        file: ./cmd/${{ matrix.service }}/Dockerfile
+        push: ${{ github.event_name != 'pull_request' }}
+        tags: ${{ steps.meta.outputs.tags }}
+        labels: ${{ steps.meta.outputs.labels }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    needs: test
+    
+    steps:
+    - name: Check out code
+      uses: actions/checkout@v4
+    
+    - name: Run Gosec Security Scanner
+      uses: securecodewarrior/github-action-gosec@master
+      with:
+        args: '-fmt sarif -out gosec.sarif ./...'
+    
+    - name: Upload SARIF file
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: gosec.sarif
+
+  release:
+    name: Create Release
+    runs-on: ubuntu-latest
+    needs: [test, build, integration-test, docker-build]
+    if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, 'release:')
+    
+    steps:
+    - name: Check out code
+      uses: actions/checkout@v4
+    
+    - name: Extract version from commit message
+      id: version
+      run: |
+        VERSION=$(echo "${{ github.event.head_commit.message }}" | grep -oE 'release: v[0-9]+\.[0-9]+\.[0-9]+' | cut -d' ' -f2)
+        echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
+    
+    - name: Download all artifacts
+      uses: actions/download-artifact@v4
+      with:
+        path: release-artifacts/
+    
+    - name: Create Release
+      uses: actions/create-release@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        tag_name: ${{ steps.version.outputs.VERSION }}
+        release_name: Release ${{ steps.version.outputs.VERSION }}
+        body: |
+          ## Changes in this Release
+          
+          This release includes all services and infrastructure components for the Microservices Saga Pattern Template.
+          
+          ### Docker Images
+          - `saga-order-service:${{ steps.version.outputs.VERSION }}`
+          - `saga-payment-service:${{ steps.version.outputs.VERSION }}`
+          - `saga-inventory-service:${{ steps.version.outputs.VERSION }}`
+          - `saga-order-saga-orchestrator-service:${{ steps.version.outputs.VERSION }}`
+          - `saga-elasticsearch-service:${{ steps.version.outputs.VERSION }}`
+          
+          ### Quick Start
+          ```bash
+          git clone https://github.com/${{ github.repository }}.git
+          cd microservices-saga-template
+          make run
+          ```
+          
+          For detailed documentation, see [README.md](README.md)
+        draft: false
+        prerelease: false
